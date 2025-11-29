@@ -1,0 +1,375 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Two-player Answer Submitter (Host + Players)</title>
+  <style>
+    :root{
+      --bg:#0f1724; --card:#0b1220; --accent:#06b6d4; --muted:#94a3b8; --glass: rgba(255,255,255,0.03);
+      --radius:12px; font-family:Inter,system-ui,Segoe UI,Roboto,Helvetica,Arial,sans-serif;
+    }
+    html,body{height:100%; margin:0; background:linear-gradient(180deg,#071127 0%, #081827 100%); color:#e6eef6}
+    .wrap{max-width:1000px;margin:28px auto;padding:20px;}
+    header{display:flex;align-items:center;justify-content:space-between;gap:16px}
+    h1{font-size:20px;margin:0}
+    .sub{color:var(--muted); font-size:13px}
+    .controls{display:flex;gap:8px;align-items:center}
+    .card{background:var(--card); padding:18px;border-radius:var(--radius);box-shadow:0 6px 20px rgba(2,6,23,0.6); margin-top:18px}
+    label{display:block;color:var(--muted);font-size:13px;margin-bottom:6px}
+    input[type=text],input[type=number]{width:100%;padding:10px;border-radius:8px;border:1px solid rgba(255,255,255,0.04);background:var(--glass); color:inherit; outline:none}
+    .row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+    .btn{padding:10px 14px;border-radius:10px;border:0;background:var(--accent);color:#032;cursor:pointer;font-weight:600}
+    .btn.secondary{background:transparent;border:1px solid rgba(255,255,255,0.06);color:var(--muted)}
+    .host-panel{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+    .answer-box{background:linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01));padding:16px;border-radius:12px;min-height:80px;display:flex;flex-direction:column;justify-content:center}
+    .player-title{font-size:15px;margin:0 0 6px 0}
+    .player-answer{font-size:28px;font-weight:700;letter-spacing:0.5px}
+    .meta{font-size:12px;color:var(--muted);margin-top:6px}
+    .tiny{font-size:12px;color:var(--muted)}
+    footer{margin-top:18px;color:var(--muted);font-size:13px}
+    @media (max-width:700px){ .row{grid-template-columns:1fr} .host-panel{flex-direction:column} }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1>Two-player Answer Submitter</h1>
+        <div class="sub">Players submit answers from their devices — host sees them live.</div>
+      </div>
+      <div class="controls">
+        <div class="tiny">Role:</div>
+        <select id="roleSelect" class="tiny" style="padding:6px;border-radius:8px;background:transparent;color:inherit">
+          <option value="player">Player (submit)</option>
+          <option value="host">Host (display)</option>
+        </select>
+      </div>
+    </header>
+
+    <!-- CONFIG NOTE:
+         1) Create a Firebase project: https://console.firebase.google.com/
+         2) Enable Realtime Database and set rules to allow read/write for testing OR add auth.
+         3) Copy your firebaseConfig and paste into the firebaseConfig object below.
+         4) For production, secure DB rules.
+    -->
+
+    <div class="card">
+      <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center">
+        <div style="flex:1;min-width:220px">
+          <label>Room ID</label>
+          <input id="roomId" type="text" placeholder="e.g. quiz-room-1">
+        </div>
+        <div style="min-width:220px">
+          <label>Your name (players) / Host name</label>
+          <input id="nameInput" type="text" placeholder="Enter name (optional)">
+        </div>
+        <div style="display:flex;gap:8px;align-items:end">
+          <button id="joinBtn" class="btn">Join</button>
+          <button id="clearBtn" class="btn secondary">Clear room</button>
+        </div>
+      </div>
+      <div style="margin-top:12px;color:var(--muted);font-size:13px">
+        Tip: Use the same Room ID on all devices. Players choose role "Player" and host chooses "Host".
+      </div>
+    </div>
+
+    <!-- Player UI -->
+    <div id="playerUI" class="card" style="display:none;margin-top:14px">
+      <div class="row">
+        <div>
+          <label>Question (optional)</label>
+          <input id="questionInput" type="text" placeholder="Write the question or hint shown to players">
+        </div>
+        <div>
+          <label>Answer</label>
+          <input id="answerInput" type="text" placeholder="Type your answer">
+        </div>
+      </div>
+      <div style="display:flex;gap:8px;margin-top:12px">
+        <button id="submitAnswerBtn" class="btn">Submit Answer</button>
+        <button id="resetAnswerBtn" class="btn secondary">Clear my answer</button>
+      </div>
+      <div style="margin-top:12px;color:var(--muted)" id="playerStatus">Not connected</div>
+    </div>
+
+    <!-- Host UI -->
+    <div id="hostUI" class="card" style="display:none;margin-top:14px">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;">
+        <div>
+          <label>Question shown to players</label>
+          <input id="hostQuestion" type="text" placeholder="No question set" style="width:320px">
+        </div>
+        <div style="display:flex;gap:8px;align-items:center">
+          <button id="revealBtn" class="btn">Reveal Latest Answers</button>
+          <button id="hideBtn" class="btn secondary">Hide Answers</button>
+        </div>
+      </div>
+
+      <div class="host-panel" style="margin-top:14px">
+        <div style="flex:1">
+          <p class="tiny">Player 1</p>
+          <div id="player1Box" class="answer-box">
+            <p class="player-title" id="p1Name">—</p>
+            <div class="player-answer" id="p1Answer">waiting…</div>
+            <div class="meta" id="p1Meta">&nbsp;</div>
+          </div>
+        </div>
+
+        <div style="flex:1">
+          <p class="tiny">Player 2</p>
+          <div id="player2Box" class="answer-box">
+            <p class="player-title" id="p2Name">—</p>
+            <div class="player-answer" id="p2Answer">waiting…</div>
+            <div class="meta" id="p2Meta">&nbsp;</div>
+          </div>
+        </div>
+      </div>
+
+      <div style="margin-top:12px;color:var(--muted);font-size:13px">
+        Host status: <span id="hostStatus">Not connected</span>
+      </div>
+    </div>
+
+    <footer>
+      <strong>How it works:</strong> All clients read/write to the same room in Firebase Realtime Database. Players write their name & answer; the host listens and can reveal/hide them. For deployments, restrict DB rules and add authentication.
+    </footer>
+  </div>
+
+  <!-- Firebase SDKs -->
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
+
+  <script>
+    // ======= REPLACE THESE WITH YOUR FIREBASE DETAILS ========
+    // Create a Firebase project and enable Realtime Database. Then paste your config here.
+    const firebaseConfig = {
+      apiKey: "YOUR_API_KEY",
+      authDomain: "YOUR_PROJECT.firebaseapp.com",
+      databaseURL: "https://YOUR_PROJECT-default-rtdb.firebaseio.com",
+      projectId: "YOUR_PROJECT_ID",
+      storageBucket: "YOUR_PROJECT.appspot.com",
+      messagingSenderId: "SENDER_ID",
+      appId: "APP_ID"
+    };
+    // ========================================================
+
+    // Init Firebase (compat version for simplicity)
+    firebase.initializeApp(firebaseConfig);
+    const db = firebase.database();
+
+    // UI elements
+    const roleSelect = document.getElementById('roleSelect');
+    const joinBtn = document.getElementById('joinBtn');
+    const clearBtn = document.getElementById('clearBtn');
+    const roomIdInput = document.getElementById('roomId');
+    const nameInput = document.getElementById('nameInput');
+
+    const playerUI = document.getElementById('playerUI');
+    const hostUI = document.getElementById('hostUI');
+
+    const questionInput = document.getElementById('questionInput');
+    const answerInput = document.getElementById('answerInput');
+    const submitAnswerBtn = document.getElementById('submitAnswerBtn');
+    const resetAnswerBtn = document.getElementById('resetAnswerBtn');
+    const playerStatus = document.getElementById('playerStatus');
+
+    const hostQuestion = document.getElementById('hostQuestion');
+    const p1Name = document.getElementById('p1Name');
+    const p2Name = document.getElementById('p2Name');
+    const p1Answer = document.getElementById('p1Answer');
+    const p2Answer = document.getElementById('p2Answer');
+    const p1Meta = document.getElementById('p1Meta');
+    const p2Meta = document.getElementById('p2Meta');
+    const hostStatus = document.getElementById('hostStatus');
+    const revealBtn = document.getElementById('revealBtn');
+    const hideBtn = document.getElementById('hideBtn');
+
+    let currentRole = 'player';
+    let currentRoom = null;
+    let myPlayerId = null; // "player1" or "player2" or custom
+    let revealState = true;
+
+    roleSelect.addEventListener('change', e => {
+      currentRole = e.target.value;
+    });
+
+    joinBtn.addEventListener('click', joinRoom);
+    clearBtn.addEventListener('click', clearRoom);
+
+    function getTimestamp(){
+      return new Date().toISOString();
+    }
+
+    function joinRoom(){
+      const room = roomIdInput.value.trim();
+      if(!room){
+        alert('Please enter a Room ID.');
+        return;
+      }
+      currentRoom = room;
+      // Determine role
+      if(currentRole === 'player'){
+        showPlayerUI();
+        // assign myPlayerId: try to find free slot (player1 or player2)
+        // read room players
+        db.ref(`rooms/${currentRoom}/players`).once('value').then(snap => {
+          const val = snap.val() || {};
+          if(!val.player1) myPlayerId = 'player1';
+          else if(!val.player2) myPlayerId = 'player2';
+          else {
+            // If both taken, allow "spectator" or custom id (reject for simplicity)
+            const extraId = 'player' + (Object.keys(val).length + 1);
+            myPlayerId = extraId;
+            alert('Both Player1 and Player2 were occupied. You joined as ' + myPlayerId + '. Host will still show player1 & player2 only.');
+          }
+          const name = nameInput.value.trim() || myPlayerId;
+          const playerRef = db.ref(`rooms/${currentRoom}/players/${myPlayerId}`);
+          playerRef.set({ name, joinedAt: getTimestamp() });
+          playerStatus.textContent = `Connected as ${myPlayerId} (${name}).`;
+          // listen to question updates
+          db.ref(`rooms/${currentRoom}/question`).on('value', s => {
+            const q = s.val() || '';
+            questionInput.value = q;
+          });
+        });
+      } else {
+        // host
+        showHostUI();
+        hostStatus.textContent = 'Connected to room ' + currentRoom;
+        // Listen for player data and answers
+        db.ref(`rooms/${currentRoom}/players`).on('value', snap => {
+          const players = snap.val() || {};
+          // set names
+          p1Name.textContent = players.player1 ? players.player1.name : '—';
+          p2Name.textContent = players.player2 ? players.player2.name : '—';
+        });
+        db.ref(`rooms/${currentRoom}/answers/player1`).on('value', snap => {
+          const obj = snap.val();
+          setAnswerDisplay(1, obj);
+        });
+        db.ref(`rooms/${currentRoom}/answers/player2`).on('value', snap => {
+          const obj = snap.val();
+          setAnswerDisplay(2, obj);
+        });
+        // Listen for question updates
+        db.ref(`rooms/${currentRoom}/question`).on('value', snap => {
+          const q = snap.val() || '';
+          hostQuestion.value = q;
+        });
+      }
+    }
+
+    function setAnswerDisplay(playerNum, obj){
+      const nameEl = playerNum === 1 ? p1Name : p2Name;
+      const answerEl = playerNum === 1 ? p1Answer : p2Answer;
+      const metaEl = playerNum === 1 ? p1Meta : p2Meta;
+      if(!obj){
+        answerEl.textContent = 'waiting…';
+        metaEl.textContent = '';
+        return;
+      }
+      // If host is hiding answers, show censored
+      if(!revealState){
+        answerEl.textContent = '—';
+      } else {
+        answerEl.textContent = obj.text || '—';
+      }
+      metaEl.textContent = obj.at ? `submitted ${new Date(obj.at).toLocaleTimeString()}` : '';
+    }
+
+    function showPlayerUI(){
+      playerUI.style.display = 'block';
+      hostUI.style.display = 'none';
+    }
+    function showHostUI(){
+      hostUI.style.display = 'block';
+      playerUI.style.display = 'none';
+    }
+
+    // Player actions
+    submitAnswerBtn.addEventListener('click', () => {
+      if(!currentRoom || !myPlayerId){
+        alert('Join a room first.');
+        return;
+      }
+      const text = answerInput.value.trim();
+      const q = questionInput.value.trim();
+      if(q) {
+        // write question to room so host and other players see it
+        db.ref(`rooms/${currentRoom}/question`).set(q);
+      }
+      const payload = { text, at: getTimestamp(), from: nameInput.value.trim() || myPlayerId };
+      db.ref(`rooms/${currentRoom}/answers/${myPlayerId}`).set(payload)
+        .then(()=> {
+          playerStatus.textContent = 'Answer submitted';
+        })
+        .catch(err=> {
+          console.error(err);
+          alert('Failed to submit answer: ' + err.message);
+        });
+    });
+
+    resetAnswerBtn.addEventListener('click', ()=>{
+      if(!currentRoom || !myPlayerId) return alert('Join first.');
+      db.ref(`rooms/${currentRoom}/answers/${myPlayerId}`).remove();
+      answerInput.value = '';
+      playerStatus.textContent = 'Answer cleared';
+    });
+
+    // Host controls
+    revealBtn.addEventListener('click', ()=>{
+      revealState = true;
+      revealBtn.disabled = true;
+      hideBtn.disabled = false;
+      // force refresh display by reading current data
+      db.ref(`rooms/${currentRoom}/answers`).once('value').then(snap=>{
+        const data = snap.val() || {};
+        setAnswerDisplay(1, data.player1);
+        setAnswerDisplay(2, data.player2);
+      });
+    });
+
+    hideBtn.addEventListener('click', ()=>{
+      revealState = false;
+      revealBtn.disabled = false;
+      hideBtn.disabled = true;
+      // hide current displays
+      p1Answer.textContent = '—';
+      p2Answer.textContent = '—';
+    });
+
+    // Host can edit question; writing updates room question
+    hostQuestion.addEventListener('input', e=>{
+      if(!currentRoom) return;
+      db.ref(`rooms/${currentRoom}/question`).set(e.target.value);
+    });
+
+    // Clear room (dangerous — only do for testing). Removes players & answers & question.
+    function clearRoom(){
+      const r = roomIdInput.value.trim();
+      if(!r) return alert('Enter room id to clear.');
+      if(!confirm('Clear room '+r+' (removes answers & players)?')) return;
+      db.ref(`rooms/${r}`).remove().then(()=> alert('Room cleared.'));
+    }
+
+    // Small UX: disable/enable reveal/hide default
+    hideBtn.disabled = true;
+
+    // Optional: cleanup on unload if a player leaves (remove their player entry)
+    window.addEventListener('beforeunload', ()=> {
+      if(currentRoom && myPlayerId){
+        // not removing answers here to preserve submitted answers; only remove join info
+        db.ref(`rooms/${currentRoom}/players/${myPlayerId}/leftAt`).set(getTimestamp());
+      }
+    });
+
+    // Basic error-check: warn if firebase not configured
+    (function checkFirebaseConfig(){
+      if(!firebaseConfig || !firebaseConfig.databaseURL || firebaseConfig.databaseURL.includes('YOUR_PROJECT')){
+        console.warn('Firebase config not set. Replace firebaseConfig object with your project credentials.');
+      }
+    })();
+  </script>
+</body>
+</html>
